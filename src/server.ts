@@ -52,7 +52,7 @@ export interface RunningServer {
   history: TransferManifest[];
 }
 
-const VERSION = "0.1.2";
+const VERSION = "0.1.3";
 
 export async function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
   const port = opts.port ?? DEFAULT_PORT;
@@ -66,7 +66,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
 
   const server = http.createServer(async (req, res) => {
     try {
-      const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+      // Robust URL parsing: `new URL()` can throw "Invalid URL" for unusual
+      // req.url values (absolute-form URLs from proxies, malformed encodings,
+      // missing Host header). Fall back to manual path/query extraction so the
+      // handler never 500s just because of URL parsing.
+      let url: URL;
+      try {
+        url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+      } catch {
+        url = parseUrlFallback(req.url ?? "/", req.headers.host);
+      }
       const route = url.pathname;
 
       // CORS for dashboard fetch from file:// or other origins
@@ -290,6 +299,33 @@ function sanitize(id: string): string {
   return id.replace(/[^a-zA-Z0-9-]/g, "");
 }
 
+/**
+ * Fallback URL parser for when `new URL()` throws. Extracts pathname and
+ * searchParams from a raw req.url string without requiring a valid base.
+ */
+function parseUrlFallback(rawUrl: string, host?: string): URL {
+  // If rawUrl is already absolute (proxy absolute-form), try it directly.
+  try {
+    return new URL(rawUrl);
+  } catch {
+    // fall through
+  }
+  // Split path and query manually.
+  const qIndex = rawUrl.indexOf("?");
+  const pathname = qIndex >= 0 ? rawUrl.slice(0, qIndex) : rawUrl;
+  const search = qIndex >= 0 ? rawUrl.slice(qIndex) : "";
+  const base = `http://${host ?? "localhost"}`;
+  try {
+    return new URL(pathname + search, base);
+  } catch {
+    // Last resort: construct a minimal URL object with just pathname/search.
+    const fake = new URL("http://localhost/");
+    fake.pathname = pathname;
+    fake.search = search;
+    return fake;
+  }
+}
+
 async function collectFiles(dir: string): Promise<string[]> {
   const out: string[] = [];
   async function walk(d: string) {
@@ -366,7 +402,7 @@ const DASHBOARD_HTML = `<!doctype html>
 <header>
   <h1>deskdrop</h1>
   <span class="pill" id="self">…</span>
-  <span class="pill">v0.1.2</span>
+  <span class="pill">v0.1.3</span>
   <span style="flex:1"></span>
   <a href="/drop" target="_blank">open drop zone</a>
 </header>
