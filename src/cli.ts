@@ -27,7 +27,7 @@ const program = new Command();
 program
   .name("deskdrop")
   .description("Drag & drop files between KVM-shared PCs over Tailscale")
-  .version("0.1.1");
+  .version("0.1.2");
 
 let server: RunningServer | null = null;
 
