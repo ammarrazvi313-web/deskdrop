@@ -312,6 +312,108 @@ program
   });
 
 // ---------------------------------------------------------------------------
+// corner (native drag-capture agent)
+// ---------------------------------------------------------------------------
+
+program
+  .command("corner")
+  .description("Launch the native corner drag-capture agent (Windows). Reveals drop zones at screen corners while dragging files.")
+  .option("-p, --port <n>", "deskdrop server port", String(DEFAULT_PORT))
+  .option("--peer <name>", "target peer hostname/IP (default: first online peer)")
+  .option("--inset <px>", "px inset from screen corner", "160")
+  .option("--size <px>", "px size of each drop zone", "160")
+  .option("--corners <list>", "corners: tl,tr,bl,br", "tl,tr,bl,br")
+  .option("--no-serve", "don't auto-start the deskdrop server")
+  .action(async (opts) => {
+    if (process.platform !== "win32") {
+      console.error("The corner drag-capture agent is currently Windows-only (uses WinForms OLE drop targets).");
+      console.error("On Linux/macOS, use `deskdrop sync` for clipboard-based transfer.");
+      process.exit(1);
+    }
+
+    const { spawn, spawnSync } = await import("node:child_process");
+    const { existsSync, mkdirSync } = await import("node:fs");
+    const { join, dirname } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+
+    // Locate native dir relative to this module
+    const here = dirname(fileURLToPath(import.meta.url));
+    const nativeDir = join(here, "..", "native");
+    const exePath = join(nativeDir, "CornerDropZone.exe");
+    const csPath = join(nativeDir, "CornerDropZone.cs");
+
+    // Ensure server is running so the agent can POST to it
+    let port = parseInt(opts.port, 10);
+    if (!opts.serve) {
+      // assume server already running on this port
+    } else {
+      // Check if server is up; if not, start it
+      const http = await import("node:http");
+      const alive = await new Promise<boolean>((resolve) => {
+        const req = http.get(`http://127.0.0.1:${port}/v1/health`, { timeout: 1500 }, (res) => {
+          res.resume();
+          resolve(res.statusCode === 200);
+        });
+        req.on("error", () => resolve(false));
+        req.on("timeout", () => { req.destroy(); resolve(false); });
+      });
+      if (!alive) {
+        console.log("[deskdrop] server not running — starting it on port", port);
+        // Start server in-process (don't await; keep it alive alongside agent)
+        await ensureServer({ port, clipboard: true });
+      }
+    }
+
+    // Compile the C# agent if the exe is missing or older than the .cs
+    if (!existsSync(exePath)) {
+      console.log("[deskdrop] compiling CornerDropZone.exe…");
+      const cscCandidates = [
+        "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe",
+        "C:\\Windows\\Microsoft.NET\\Framework\\v4.0.30319\\csc.exe",
+      ];
+      let csc: string | null = null;
+      for (const c of cscCandidates) if (existsSync(c)) { csc = c; break; }
+      if (!csc) {
+        console.error("csc.exe not found. Install .NET Framework 4.x or compile manually:");
+        console.error(`  ${cscCandidates[0]} /target:winexe /reference:System.dll,System.Windows.Forms.dll,System.Drawing.dll /out:CornerDropZone.exe CornerDropZone.cs`);
+        process.exit(1);
+      }
+      mkdirSync(nativeDir, { recursive: true });
+      const res = spawnSync(csc, [
+        "/target:winexe",
+        "/reference:System.dll",
+        "/reference:System.Windows.Forms.dll",
+        "/reference:System.Drawing.dll",
+        "/out:" + exePath,
+        csPath,
+      ], { stdio: "inherit" });
+      if (res.status !== 0 || !existsSync(exePath)) {
+        console.error("Compilation failed.");
+        process.exit(1);
+      }
+      console.log("[deskdrop] compiled:", exePath);
+    }
+
+    // Launch the agent (detached, GUI app)
+    const args = [String(port), opts.peer ?? "", opts.inset, opts.size, opts.corners];
+    console.log("[deskdrop] launching corner agent:", exePath, args.join(" "));
+    console.log("[deskdrop] drag files to a screen corner while holding the mouse button — release to send to", opts.peer || "first online peer");
+    const child = spawn(exePath, args, { detached: true, stdio: "ignore" });
+    child.unref();
+
+    // Keep the CLI alive if we started the server in-process
+    if (server) {
+      process.on("SIGINT", async () => {
+        if (server) await server.close();
+        process.exit(0);
+      });
+      await new Promise(() => {});
+    } else {
+      console.log("[deskdrop] agent running in background. Ctrl+C here won't stop it — close it from Task Manager or re-run with the agent focused.");
+    }
+  });
+
+// ---------------------------------------------------------------------------
 
 program.parseAsync().catch((err) => {
   console.error(err instanceof Error ? err.message : err);

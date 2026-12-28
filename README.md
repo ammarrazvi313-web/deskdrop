@@ -33,11 +33,12 @@ deskdrop bridges that gap by:
 
 | Feature | Command / URL | Status |
 | ------- | ------------- | ------ |
+| **Corner drag-drop** (drag files to a screen corner → sends to peer) | `deskdrop corner` | ✅ Windows |
 | File clipboard sync (Ctrl+C → Ctrl+V) | `deskdrop sync` | ✅ |
 | Text clipboard sync | `deskdrop sync` | ✅ |
 | CLI file transfer | `deskdrop send <peer> <path>` | ✅ |
 | Web dashboard | `http://<tailscale-ip>:47819/` | ✅ |
-| Drag-drop drop zone | `http://<tailscale-ip>:47819/drop` | ✅ |
+| Browser drop zone | `http://<tailscale-ip>:47819/drop` | ✅ |
 | Peer auto-discovery | `deskdrop peers` | ✅ (via `tailscale status`) |
 | Health check | `deskdrop ping <peer>` | ✅ |
 
@@ -94,9 +95,76 @@ deskdrop peers [--online]
 deskdrop ping <peer> [--port N]
 deskdrop clipboard read | text | write <text> | files
 deskdrop sync [--peer NAME] [--interval MS] [--port N] [--inbox DIR]
+deskdrop corner [--peer NAME] [--inset PX] [--size PX] [--corners tl,tr,bl,br]
 deskdrop dashboard [--port N]        # alias for serve
 deskdrop --help
 ```
+
+## Corner drag-drop (Windows) — the "drag through the corner" mode
+
+This is the closest thing to true drag-and-drop across a Deskflow/KVM boundary.
+It uses the same technique Deskflow itself used before removing its broken
+built-in drag-drop (PR #8569): a small **OLE drop-target window** that Windows
+hands the dragged file list to directly.
+
+### How it works
+
+1. `deskdrop corner` launches a tiny native WinForms agent
+   (`native/CornerDropZone.exe`, compiled from `native/CornerDropZone.cs` with
+   the .NET Framework `csc.exe` that ships with Windows — no extra install).
+2. The agent stays **hidden** and polls the mouse. Only when it detects a drag
+   in progress (left button held + cursor moved > 8px) does it reveal **four
+   semi-transparent drop zones**, one inset ~160px from each screen corner.
+3. Each zone is a Windows OLE drop target (`AllowDrop`). When you drag files
+   over a zone it highlights cyan; on release, Windows delivers the file list
+   via `IDataObject`/`CF_HDROP` — the same mechanism Explorer uses.
+4. The agent POSTs the paths to the local deskdrop server
+   (`POST /api/corner-drop`), which resolves the peer and streams the files
+   over Tailscale. The peer's deskdrop server writes them to its inbox and
+   sets its clipboard — **Ctrl+V on the other PC pastes them**.
+
+### Usage
+
+```bash
+# On PC-A (the machine you drag FROM). deskdrop serve must be running.
+deskdrop corner --peer LAPTOP-GR8O4HNL
+# or let it auto-pick the first online peer:
+deskdrop corner
+```
+
+Then: **drag any file(s) toward a screen corner, hold, and release inside the
+corner zone.** The zones are inset far enough from the edge that they appear
+*before* Deskflow switches screens — so you don't lose the drag at the
+boundary. Push past the zone to the very edge if you actually want Deskflow to
+switch instead.
+
+### Tuning
+
+| Flag | Default | Meaning |
+| ---- | ------- | ------- |
+| `--inset` | 160 | px distance from the screen corner to the zone |
+| `--size` | 160 | px width/height of each zone |
+| `--corners` | `tl,tr,bl,br` | which corners are active (e.g. `bl,br` for bottom corners only) |
+| `--peer` | (first online) | target peer hostname/IP |
+
+If Deskflow switches screens before the zone appears, increase `--inset`. If
+the zones feel too far from the corner, decrease it. The zones only show while
+dragging, so they never clutter the desktop.
+
+### Why not the screen edge?
+
+Deskflow owns the screen edge — when the cursor crosses it, the drag operation
+dies because the source OS still owns it. The corner zones sit *inside* the
+screen, so the drop completes on the source PC before Deskflow's switch
+threshold is reached. This is the same reason Deskflow's old implementation
+used a "dummy window positioned under the cursor when the cursor went to the
+edge of the screen."
+
+> **Windows dragging (moving app windows across machines)** is a separate,
+> much larger problem — it requires serializing window state and recreating it
+> on the target. Only proprietary tools like Mouse Without Borders attempt it.
+> deskdrop's corner mode handles **files** (the common case). Window dragging
+> is not yet supported.
 
 ## Web dashboard
 

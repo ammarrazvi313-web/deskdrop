@@ -52,7 +52,7 @@ export interface RunningServer {
   history: TransferManifest[];
 }
 
-const VERSION = "0.1.3";
+const VERSION = "0.2.0";
 
 export async function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
   const port = opts.port ?? DEFAULT_PORT;
@@ -203,6 +203,36 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
         const entry: BufferEntry = { name, relPath: name, data };
         const r = await sendBuffers(target, [entry], port);
         return json(res, 200, { ok: true, peer: target.hostName, received: r.received });
+      }
+
+      // Corner drop-zone agent: receives dragged file paths from the native
+      // WinForms agent and forwards them to the target peer.
+      // Body: { paths: string[], peer?: string }  (peer empty = first online peer)
+      if (route === "/api/corner-drop" && req.method === "POST") {
+        const body = JSON.parse(await readBody(req));
+        const { paths, peer } = body as { paths?: string[]; peer?: string };
+        if (!Array.isArray(paths) || paths.length === 0) {
+          return json(res, 400, { error: "paths[] required" });
+        }
+        const { resolvePeer, listPeers } = await import("./peers.js");
+        let target;
+        if (peer && peer.trim().length > 0) {
+          target = await resolvePeer(peer);
+        } else {
+          const online = await listPeers(false, true);
+          if (online.length === 0) {
+            return json(res, 503, { error: "no online Tailscale peers" });
+          }
+          target = online[0];
+        }
+        const entries = await expandPaths(paths);
+        const r = await sendFiles(target, entries, port);
+        return json(res, 200, {
+          ok: true,
+          peer: target.hostName,
+          peerIp: target.ip,
+          received: r.received,
+        });
       }
 
       return json(res, 404, { error: "not found" });
@@ -402,7 +432,7 @@ const DASHBOARD_HTML = `<!doctype html>
 <header>
   <h1>deskdrop</h1>
   <span class="pill" id="self">…</span>
-  <span class="pill">v0.1.3</span>
+  <span class="pill">v0.2.0</span>
   <span style="flex:1"></span>
   <a href="/drop" target="_blank">open drop zone</a>
 </header>
