@@ -9,9 +9,9 @@ a file on one machine and pasting on the other "just works" — and you get a CL
 a web dashboard, and a drag-drop drop zone on top.
 
 ```
-PC-A (DESKTOP-LPBEEV1)  ◄──Tailscale──►  PC-B (LAPTOP-GR8O4HNL)
-  deskdrop serve                        deskdrop serve
-  Ctrl+C a file  ─────────────────────►  Ctrl+V pastes it here
+PC-A (DESKTOP-NAME)  ◄──Tailscale──►  PC-B (LAPTOP-NAME)
+  deskdrop serve                     deskdrop serve
+  Ctrl+C a file  ──────────────────►  Ctrl+V pastes it here
 ```
 
 ## Why this exists
@@ -65,7 +65,7 @@ On PC-A, send a file to PC-B:
 
 ```bash
 deskdrop peers                 # list online peers
-deskdrop send LAPTOP-GR8O4HNL "C:\Users\me\Desktop\report.pdf"
+deskdrop send LAPTOP-NAME "C:\Users\me\Desktop\report.pdf"
 ```
 
 On PC-B, the file lands in `~/.deskdrop/inbox/<transfer-id>/` **and is placed on
@@ -75,7 +75,7 @@ want.
 ### Continuous clipboard sync (the "it just works" mode)
 
 ```bash
-deskdrop sync --peer LAPTOP-GR8O4HNL
+deskdrop sync --peer LAPTOP-NAME
 ```
 
 Leave this running. Now:
@@ -145,9 +145,9 @@ Run `deskdrop sync` on **both** PCs, each targeting the other:
 
 ```bash
 # PC-A
-deskdrop sync --peer LAPTOP-GR8O4HNL
+deskdrop sync --peer LAPTOP-NAME
 # PC-B
-deskdrop sync --peer DESKTOP-LPBEEV1
+deskdrop sync --peer DESKTOP-NAME
 ```
 
 Each side watches its own clipboard and pushes changes to the peer. The
@@ -191,6 +191,18 @@ src/
   transfer/
     index.ts           # chunked file transfer protocol (sendFiles/sendBuffers/sendText)
 ```
+
+## Related: AccLink (Tailscale mesh control panel)
+
+[`acclink/`](acclink) is a companion tool in this repo: a Python tray app +
+local dashboard for managing the rest of a Tailscale mesh that deskdrop
+doesn't cover — device list and Taildrop send, Deskflow (KVM) setup across
+machines, and Syncthing folder-sync status. deskdrop solves the one gap
+Deskflow leaves (clipboard/drag-drop doesn't follow the cursor); AccLink is
+the control panel for everything else in the same mesh. See
+[`acclink/README.md`](acclink/README.md) for setup. It's an earlier,
+less-polished companion project — no tests or CI yet, unlike the TypeScript
+tool above.
 
 ## License
 

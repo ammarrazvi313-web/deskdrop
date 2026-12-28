@@ -31,7 +31,7 @@ test("peer matching by exact IP", () => {
 });
 
 test("peer matching by hostname prefix", () => {
-  const peers = [{ hostName: "LAPTOP-GR8O4HNL", ip: "100.2.2.2", online: true }];
+  const peers = [{ hostName: "LAPTOP-ABC123", ip: "100.2.2.2", online: true }];
   const needle = "laptop";
   const matches = peers.filter((p) => p.hostName.toLowerCase().startsWith(needle));
   assert.equal(matches.length, 1);
