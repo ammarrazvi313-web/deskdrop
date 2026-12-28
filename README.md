@@ -159,6 +159,33 @@ prevents echo loops (it only sends when the clipboard content changes).
 > the source OS and dies at the screen edge. deskdrop's clipboard sync + drop
 > zone provide the practical equivalent: copy on one side, paste on the other.
 
+## Auto-start on boot (Windows)
+
+Deskdrop ships a portable PowerShell script that starts `serve` + `sync` at
+logon via Windows Task Scheduler:
+
+```powershell
+# One-time install (run as the user, no admin needed):
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deskdrop-autostart.ps1 -Install
+
+# Start deskdrop now without rebooting:
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deskdrop-autostart.ps1
+
+# Remove the scheduled task:
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deskdrop-autostart.ps1 -Uninstall
+```
+
+The script auto-detects the deskdrop CLI and the first online Tailscale peer.
+Override with env vars before running:
+
+```powershell
+$env:DESKDROP_PEER = "LAPTOP-GR8O4HNL"   # peer to sync clipboard with
+$env:DESKDROP_PORT = "47819"            # port (default)
+```
+
+Logs are written to `~/.deskdrop/logs/` (`serve.out.log`, `sync.out.log`,
+`autostart.log`).
+
 ## Security
 
 - All traffic rides the **Tailscale WireGuard mesh** — encrypted end-to-end.
