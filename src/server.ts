@@ -52,7 +52,7 @@ export interface RunningServer {
   history: TransferManifest[];
 }
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 export async function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
   const port = opts.port ?? DEFAULT_PORT;
@@ -66,7 +66,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
 
   const server = http.createServer(async (req, res) => {
     try {
-      const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+      // Robust URL parsing: `new URL()` can throw "Invalid URL" for unusual
+      // req.url values (absolute-form URLs from proxies, malformed encodings,
+      // missing Host header). Fall back to manual path/query extraction so the
+      // handler never 500s just because of URL parsing.
+      let url: URL;
+      try {
+        url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+      } catch {
+        url = parseUrlFallback(req.url ?? "/", req.headers.host);
+      }
       const route = url.pathname;
 
       // CORS for dashboard fetch from file:// or other origins
@@ -196,6 +205,36 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
         return json(res, 200, { ok: true, peer: target.hostName, received: r.received });
       }
 
+      // Corner drop-zone agent: receives dragged file paths from the native
+      // WinForms agent and forwards them to the target peer.
+      // Body: { paths: string[], peer?: string }  (peer empty = first online peer)
+      if (route === "/api/corner-drop" && req.method === "POST") {
+        const body = JSON.parse(await readBody(req));
+        const { paths, peer } = body as { paths?: string[]; peer?: string };
+        if (!Array.isArray(paths) || paths.length === 0) {
+          return json(res, 400, { error: "paths[] required" });
+        }
+        const { resolvePeer, listPeers } = await import("./peers.js");
+        let target;
+        if (peer && peer.trim().length > 0) {
+          target = await resolvePeer(peer);
+        } else {
+          const online = await listPeers(false, true);
+          if (online.length === 0) {
+            return json(res, 503, { error: "no online Tailscale peers" });
+          }
+          target = online[0];
+        }
+        const entries = await expandPaths(paths);
+        const r = await sendFiles(target, entries, port);
+        return json(res, 200, {
+          ok: true,
+          peer: target.hostName,
+          peerIp: target.ip,
+          received: r.received,
+        });
+      }
+
       return json(res, 404, { error: "not found" });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -204,7 +243,20 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     }
   });
 
-  await new Promise<void>((resolve) => server.listen(port, host, resolve));
+  // Handle listen errors (e.g. EADDRINUSE) gracefully instead of crashing
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "EADDRINUSE") {
+      console.error(`[deskdrop] port ${port} already in use — is another deskdrop running?`);
+      process.exit(1);
+    }
+    console.error(`[deskdrop] server error:`, err);
+    process.exit(1);
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, resolve);
+  });
   const addr = server.address();
   const actualPort = typeof addr === "object" && addr ? addr.port : port;
 
@@ -275,6 +327,33 @@ function safeJoin(base: string, rel: string): string {
 
 function sanitize(id: string): string {
   return id.replace(/[^a-zA-Z0-9-]/g, "");
+}
+
+/**
+ * Fallback URL parser for when `new URL()` throws. Extracts pathname and
+ * searchParams from a raw req.url string without requiring a valid base.
+ */
+function parseUrlFallback(rawUrl: string, host?: string): URL {
+  // If rawUrl is already absolute (proxy absolute-form), try it directly.
+  try {
+    return new URL(rawUrl);
+  } catch {
+    // fall through
+  }
+  // Split path and query manually.
+  const qIndex = rawUrl.indexOf("?");
+  const pathname = qIndex >= 0 ? rawUrl.slice(0, qIndex) : rawUrl;
+  const search = qIndex >= 0 ? rawUrl.slice(qIndex) : "";
+  const base = `http://${host ?? "localhost"}`;
+  try {
+    return new URL(pathname + search, base);
+  } catch {
+    // Last resort: construct a minimal URL object with just pathname/search.
+    const fake = new URL("http://localhost/");
+    fake.pathname = pathname;
+    fake.search = search;
+    return fake;
+  }
 }
 
 async function collectFiles(dir: string): Promise<string[]> {
@@ -353,7 +432,7 @@ const DASHBOARD_HTML = `<!doctype html>
 <header>
   <h1>deskdrop</h1>
   <span class="pill" id="self">…</span>
-  <span class="pill">v0.1.0</span>
+  <span class="pill">v0.2.0</span>
   <span style="flex:1"></span>
   <a href="/drop" target="_blank">open drop zone</a>
 </header>
@@ -364,7 +443,7 @@ const DASHBOARD_HTML = `<!doctype html>
   </section>
   <section class="card">
     <h2>Send files</h2>
-    <div class="row"><input id="peer" type="text" placeholder="peer hostname or IP"/></div>
+    <div class="row"><input id="peer" type="text" list="peerlist" placeholder="peer hostname or IP"/><datalist id="peerlist"></datalist></div>
     <div class="row"><input id="paths" type="text" placeholder="C:\\path\\to\\file  (space separated)"/></div>
     <div class="row"><button onclick="send()">Send</button><button class="ghost" onclick="sendClipboard()">Send clipboard files</button></div>
     <div id="sendStatus" style="font-size:12px;color:var(--mut)"></div>
@@ -383,6 +462,8 @@ async function refresh(){
     $('#self').textContent='self: '+(d.self||'?');
     $('#peers').innerHTML='<table><tr><th>host</th><th>ip</th><th>os</th><th>status</th></tr>'+
       d.peers.map(p=>'<tr><td>'+p.hostName+'</td><td>'+p.ip+'</td><td>'+p.os+'</td><td class="'+(p.online?'online':'offline')+'">'+(p.online?'online':'offline')+'</td></tr>').join('')+'</table>';
+    // Populate peer datalist (autocomplete) — only online peers
+    $('#peerlist').innerHTML=d.peers.filter(p=>p.online).map(p=>'<option value="'+p.hostName+'">'+p.ip+'</option>').join('');
   }catch(e){$('#peers').textContent='error: '+e.message}
   try{
     const d=await j('/api/transfers');
@@ -429,7 +510,7 @@ const DROPZONE_HTML = `<!doctype html>
 <h1>deskdrop</h1>
 <p>Drop files here to send them to the peer over Tailscale. Files land on the other PC and are placed on its clipboard automatically (ready to Ctrl+V).</p>
 <div id="zone">drop files here</div>
-<div id="peer"><input id="peerIn" type="text" placeholder="peer hostname or IP (e.g. LAPTOP-GR8O4HNL)" style="width:100%"/></div>
+<div id="peer"><input id="peerIn" type="text" list="peerlist" placeholder="select a peer" style="width:100%"/><datalist id="peerlist"></datalist></div>
 <div class="staged" id="staged"></div>
 <button onclick="sendAll()" style="margin-top:12px">Send all staged files</button>
 <div id="log"></div>
@@ -438,6 +519,11 @@ let staged=[];
 const zone=document.getElementById('zone'),log=document.getElementById('log'),stagedEl=document.getElementById('staged');
 function add(m){const d=document.createElement('div');d.textContent=m;log.prepend(d)}
 function renderStaged(){stagedEl.textContent=staged.length?('staged: '+staged.map(f=>f.name+' ('+(f.size/1024).toFixed(1)+'KB)').join(', ')):''}
+// Load peers into datalist
+fetch('/v1/peers').then(r=>r.json()).then(d=>{
+  document.getElementById('peerlist').innerHTML=d.peers.filter(p=>p.online).map(p=>'<option value="'+p.hostName+'">'+p.ip+'</option>').join('');
+  if(d.peers.length&&d.peers[0].online)document.getElementById('peerIn').value=d.peers.find(p=>p.online).hostName;
+}).catch(()=>{});
 zone.addEventListener('dragover',e=>{e.preventDefault();zone.classList.add('over')});
 zone.addEventListener('dragleave',()=>zone.classList.remove('over'));
 zone.addEventListener('drop',e=>{e.preventDefault();zone.classList.remove('over');const files=[...e.dataTransfer.files];staged=staged.concat(files);renderStaged();add('staged '+files.length+' file(s)')});

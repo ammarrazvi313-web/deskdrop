@@ -8,7 +8,7 @@ contents or drag-drop operations**. With deskdrop running on each PC, copying
 a file on one machine and pasting on the other "just works" — and you get a CLI,
 a web dashboard, and a drag-drop drop zone on top.
 
-```
+```text
 PC-A (DESKTOP-NAME)  ◄──Tailscale──►  PC-B (LAPTOP-NAME)
   deskdrop serve                     deskdrop serve
   Ctrl+C a file  ──────────────────►  Ctrl+V pastes it here
@@ -32,12 +32,13 @@ deskdrop bridges that gap by:
 ## Features
 
 | Feature | Command / URL | Status |
-|---|---|---|
+| ------- | ------------- | ------ |
+| **Corner drag-drop** (drag files to a screen corner → sends to peer) | `deskdrop corner` | ✅ Windows |
 | File clipboard sync (Ctrl+C → Ctrl+V) | `deskdrop sync` | ✅ |
 | Text clipboard sync | `deskdrop sync` | ✅ |
 | CLI file transfer | `deskdrop send <peer> <path>` | ✅ |
 | Web dashboard | `http://<tailscale-ip>:47819/` | ✅ |
-| Drag-drop drop zone | `http://<tailscale-ip>:47819/drop` | ✅ |
+| Browser drop zone | `http://<tailscale-ip>:47819/drop` | ✅ |
 | Peer auto-discovery | `deskdrop peers` | ✅ (via `tailscale status`) |
 | Health check | `deskdrop ping <peer>` | ✅ |
 
@@ -79,6 +80,7 @@ deskdrop sync --peer LAPTOP-NAME
 ```
 
 Leave this running. Now:
+
 - Copy a **file** on PC-A → it transfers and appears on PC-B's clipboard.
 - Copy **text** on PC-A → same text appears on PC-B's clipboard.
 - Copy on PC-B → syncs back to PC-A (run `deskdrop sync` on both, or just one
@@ -86,16 +88,83 @@ Leave this running. Now:
 
 ## Commands
 
-```
+```text
 deskdrop serve [--port N] [--inbox DIR] [--no-clipboard]
 deskdrop send <peer> <path...> [--port N] [--allow-offline]
 deskdrop peers [--online]
 deskdrop ping <peer> [--port N]
 deskdrop clipboard read | text | write <text> | files
 deskdrop sync [--peer NAME] [--interval MS] [--port N] [--inbox DIR]
+deskdrop corner [--peer NAME] [--inset PX] [--size PX] [--corners tl,tr,bl,br]
 deskdrop dashboard [--port N]        # alias for serve
 deskdrop --help
 ```
+
+## Corner drag-drop (Windows) — the "drag through the corner" mode
+
+This is the closest thing to true drag-and-drop across a Deskflow/KVM boundary.
+It uses the same technique Deskflow itself used before removing its broken
+built-in drag-drop (PR #8569): a small **OLE drop-target window** that Windows
+hands the dragged file list to directly.
+
+### How it works
+
+1. `deskdrop corner` launches a tiny native WinForms agent
+   (`native/CornerDropZone.exe`, compiled from `native/CornerDropZone.cs` with
+   the .NET Framework `csc.exe` that ships with Windows — no extra install).
+2. The agent stays **hidden** and polls the mouse. Only when it detects a drag
+   in progress (left button held + cursor moved > 8px) does it reveal **four
+   semi-transparent drop zones**, one inset ~160px from each screen corner.
+3. Each zone is a Windows OLE drop target (`AllowDrop`). When you drag files
+   over a zone it highlights cyan; on release, Windows delivers the file list
+   via `IDataObject`/`CF_HDROP` — the same mechanism Explorer uses.
+4. The agent POSTs the paths to the local deskdrop server
+   (`POST /api/corner-drop`), which resolves the peer and streams the files
+   over Tailscale. The peer's deskdrop server writes them to its inbox and
+   sets its clipboard — **Ctrl+V on the other PC pastes them**.
+
+### Usage
+
+```bash
+# On PC-A (the machine you drag FROM). deskdrop serve must be running.
+deskdrop corner --peer LAPTOP-NAME
+# or let it auto-pick the first online peer:
+deskdrop corner
+```
+
+Then: **drag any file(s) toward a screen corner, hold, and release inside the
+corner zone.** The zones are inset far enough from the edge that they appear
+*before* Deskflow switches screens — so you don't lose the drag at the
+boundary. Push past the zone to the very edge if you actually want Deskflow to
+switch instead.
+
+### Tuning
+
+| Flag | Default | Meaning |
+| ---- | ------- | ------- |
+| `--inset` | 160 | px distance from the screen corner to the zone |
+| `--size` | 160 | px width/height of each zone |
+| `--corners` | `tl,tr,bl,br` | which corners are active (e.g. `bl,br` for bottom corners only) |
+| `--peer` | (first online) | target peer hostname/IP |
+
+If Deskflow switches screens before the zone appears, increase `--inset`. If
+the zones feel too far from the corner, decrease it. The zones only show while
+dragging, so they never clutter the desktop.
+
+### Why not the screen edge?
+
+Deskflow owns the screen edge — when the cursor crosses it, the drag operation
+dies because the source OS still owns it. The corner zones sit *inside* the
+screen, so the drop completes on the source PC before Deskflow's switch
+threshold is reached. This is the same reason Deskflow's old implementation
+used a "dummy window positioned under the cursor when the cursor went to the
+edge of the screen."
+
+> **Windows dragging (moving app windows across machines)** is a separate,
+> much larger problem — it requires serializing window state and recreating it
+> on the target. Only proprietary tools like Mouse Without Borders attempt it.
+> deskdrop's corner mode handles **files** (the common case). Window dragging
+> is not yet supported.
 
 ## Web dashboard
 
@@ -134,7 +203,7 @@ hostname (a device that reconnected and got a new IP), the online one is preferr
 No native npm modules — shells out to platform tooling:
 
 | OS | Text | File list |
-|---|---|---|
+| -- | ---- | --------- |
 | Windows | `powershell Get-Clipboard -Raw` / `Set-Clipboard` | `System.Windows.Forms.Clipboard` FileDropList (paths passed via temp file to avoid escaping bugs) |
 | Linux | `xclip` / `xsel` | `xclip -t text/uri-list` |
 | macOS | `pbpaste` / `pbcopy` | `osascript` NSPasteboard file URLs |
@@ -159,6 +228,33 @@ prevents echo loops (it only sends when the clipboard content changes).
 > the source OS and dies at the screen edge. deskdrop's clipboard sync + drop
 > zone provide the practical equivalent: copy on one side, paste on the other.
 
+## Auto-start on boot (Windows)
+
+Deskdrop ships a portable PowerShell script that starts `serve` + `sync` at
+logon via Windows Task Scheduler:
+
+```powershell
+# One-time install (run as the user, no admin needed):
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deskdrop-autostart.ps1 -Install
+
+# Start deskdrop now without rebooting:
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deskdrop-autostart.ps1
+
+# Remove the scheduled task:
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\deskdrop-autostart.ps1 -Uninstall
+```
+
+The script auto-detects the deskdrop CLI and the first online Tailscale peer.
+Override with env vars before running:
+
+```powershell
+$env:DESKDROP_PEER = "LAPTOP-NAME"   # peer to sync clipboard with
+$env:DESKDROP_PORT = "47819"            # port (default)
+```
+
+Logs are written to `~/.deskdrop/logs/` (`serve.out.log`, `sync.out.log`,
+`autostart.log`).
+
 ## Security
 
 - All traffic rides the **Tailscale WireGuard mesh** — encrypted end-to-end.
@@ -181,7 +277,7 @@ node dist/cli.js --help
 
 ## Project layout
 
-```
+```text
 src/
   cli.ts               # commander CLI entry
   server.ts            # HTTP server (transfer receiver + dashboard + drop zone)
