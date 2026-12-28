@@ -1,0 +1,38 @@
+{
+  "name": "deskdrop",
+  "version": "0.1.0",
+  "description": "Drag & drop files between KVM-shared PCs over Tailscale. Clipboard file sync, CLI transfer, and a web dashboard.",
+  "type": "module",
+  "bin": {
+    "deskdrop": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx watch src/cli.ts",
+    "start": "node dist/cli.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test dist/**/*.test.js"
+  },
+  "keywords": [
+    "tailscale",
+    "deskflow",
+    "kvm",
+    "clipboard",
+    "file-transfer",
+    "drag-and-drop"
+  ],
+  "author": "ammar.razvi313",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "commander": "^12.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
