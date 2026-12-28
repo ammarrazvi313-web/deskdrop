@@ -52,7 +52,7 @@ export interface RunningServer {
   history: TransferManifest[];
 }
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 
 export async function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
   const port = opts.port ?? DEFAULT_PORT;
@@ -366,7 +366,7 @@ const DASHBOARD_HTML = `<!doctype html>
 <header>
   <h1>deskdrop</h1>
   <span class="pill" id="self">…</span>
-  <span class="pill">v0.1.0</span>
+  <span class="pill">v0.1.1</span>
   <span style="flex:1"></span>
   <a href="/drop" target="_blank">open drop zone</a>
 </header>
