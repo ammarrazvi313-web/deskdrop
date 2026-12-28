@@ -27,12 +27,38 @@ const program = new Command();
 program
   .name("deskdrop")
   .description("Drag & drop files between KVM-shared PCs over Tailscale")
-  .version("0.1.0");
+  .version("0.1.1");
 
 let server: RunningServer | null = null;
 
+/** Check if a deskdrop server is already responding on the given port. */
+async function isServerRunning(port: number): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/v1/health`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function ensureServer(opts: { port?: number; inbox?: string; clipboard?: boolean }): Promise<RunningServer> {
   if (server) return server;
+  const port = opts.port ?? DEFAULT_PORT;
+  // Don't start a duplicate server if one is already running on this port
+  // (e.g. `deskdrop serve` is running alongside `deskdrop sync`).
+  if (await isServerRunning(port)) {
+    console.log(`[deskdrop] server already running on port ${port}, reusing`);
+    // Return a stub — we don't own it, just need the sync loop to proceed
+    return {
+      port,
+      inboxDir: opts.inbox ?? "",
+      pending: new Map(),
+      history: [],
+      close: async () => {},
+    };
+  }
   server = await startServer({
     port: opts.port,
     inboxDir: opts.inbox,

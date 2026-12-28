@@ -204,7 +204,20 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     }
   });
 
-  await new Promise<void>((resolve) => server.listen(port, host, resolve));
+  // Handle listen errors (e.g. EADDRINUSE) gracefully instead of crashing
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "EADDRINUSE") {
+      console.error(`[deskdrop] port ${port} already in use — is another deskdrop running?`);
+      process.exit(1);
+    }
+    console.error(`[deskdrop] server error:`, err);
+    process.exit(1);
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, resolve);
+  });
   const addr = server.address();
   const actualPort = typeof addr === "object" && addr ? addr.port : port;
 

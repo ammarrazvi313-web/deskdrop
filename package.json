@@ -1,6 +1,6 @@
 {
   "name": "deskdrop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Drag & drop files between KVM-shared PCs over Tailscale. Clipboard file sync, CLI transfer, and a web dashboard.",
   "type": "module",
   "bin": {
