@@ -8,7 +8,7 @@ contents or drag-drop operations**. With deskdrop running on each PC, copying
 a file on one machine and pasting on the other "just works" — and you get a CLI,
 a web dashboard, and a drag-drop drop zone on top.
 
-```
+```text
 PC-A (DESKTOP-LPBEEV1)  ◄──Tailscale──►  PC-B (LAPTOP-GR8O4HNL)
   deskdrop serve                        deskdrop serve
   Ctrl+C a file  ─────────────────────►  Ctrl+V pastes it here
@@ -32,7 +32,7 @@ deskdrop bridges that gap by:
 ## Features
 
 | Feature | Command / URL | Status |
-|---|---|---|
+| ------- | ------------- | ------ |
 | File clipboard sync (Ctrl+C → Ctrl+V) | `deskdrop sync` | ✅ |
 | Text clipboard sync | `deskdrop sync` | ✅ |
 | CLI file transfer | `deskdrop send <peer> <path>` | ✅ |
@@ -79,6 +79,7 @@ deskdrop sync --peer LAPTOP-GR8O4HNL
 ```
 
 Leave this running. Now:
+
 - Copy a **file** on PC-A → it transfers and appears on PC-B's clipboard.
 - Copy **text** on PC-A → same text appears on PC-B's clipboard.
 - Copy on PC-B → syncs back to PC-A (run `deskdrop sync` on both, or just one
@@ -86,7 +87,7 @@ Leave this running. Now:
 
 ## Commands
 
-```
+```text
 deskdrop serve [--port N] [--inbox DIR] [--no-clipboard]
 deskdrop send <peer> <path...> [--port N] [--allow-offline]
 deskdrop peers [--online]
@@ -134,7 +135,7 @@ hostname (a device that reconnected and got a new IP), the online one is preferr
 No native npm modules — shells out to platform tooling:
 
 | OS | Text | File list |
-|---|---|---|
+| -- | ---- | --------- |
 | Windows | `powershell Get-Clipboard -Raw` / `Set-Clipboard` | `System.Windows.Forms.Clipboard` FileDropList (paths passed via temp file to avoid escaping bugs) |
 | Linux | `xclip` / `xsel` | `xclip -t text/uri-list` |
 | macOS | `pbpaste` / `pbcopy` | `osascript` NSPasteboard file URLs |
@@ -208,7 +209,7 @@ node dist/cli.js --help
 
 ## Project layout
 
-```
+```text
 src/
   cli.ts               # commander CLI entry
   server.ts            # HTTP server (transfer receiver + dashboard + drop zone)
