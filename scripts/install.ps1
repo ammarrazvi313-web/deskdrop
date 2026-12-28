@@ -9,7 +9,7 @@
 # Or download and run:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
 $repo = 'ammarrazvi313-web/deskdrop'
@@ -42,7 +42,7 @@ New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
 $zipUrl = "https://github.com/$repo/archive/refs/heads/$branch.zip"
 try {
-  Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing
+  Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing -ErrorAction Stop
 } catch {
   Write-Host "ERROR: download failed: $_" -ForegroundColor Red
   exit 1
@@ -73,8 +73,10 @@ Write-Host "  Source: $srcDir" -ForegroundColor Green
 Write-Host "`n[3/6] Installing dependencies and building..." -ForegroundColor Cyan
 Push-Location $srcDir
 try {
-  npm install --no-audit --no-fund 2>&1 | Out-Null
-  npm run build 2>&1 | Out-Null
+  npm install --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: npm install failed (exit $LASTEXITCODE)" -ForegroundColor Red; exit 1 }
+  npm run build
+  if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: npm run build failed (exit $LASTEXITCODE)" -ForegroundColor Red; exit 1 }
   if (-not (Test-Path (Join-Path $srcDir 'dist\cli.js'))) {
     Write-Host "ERROR: build failed — dist/cli.js not found" -ForegroundColor Red
     exit 1
@@ -86,8 +88,9 @@ try {
 
 # --- Global install ---
 Write-Host "`n[4/6] Installing deskdrop globally..." -ForegroundColor Cyan
-npm uninstall -g deskdrop 2>&1 | Out-Null
-npm install -g $srcDir 2>&1 | Out-Null
+npm uninstall -g deskdrop
+npm install -g $srcDir
+if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: global install failed" -ForegroundColor Red; exit 1 }
 $deskdrop = Get-Command deskdrop -ErrorAction SilentlyContinue
 if (-not $deskdrop) {
   Write-Host "ERROR: deskdrop command not found after install" -ForegroundColor Red
