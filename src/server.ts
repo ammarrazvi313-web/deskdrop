@@ -518,20 +518,64 @@ const DROPZONE_HTML = `<!doctype html>
 let staged=[];
 const zone=document.getElementById('zone'),log=document.getElementById('log'),stagedEl=document.getElementById('staged');
 function add(m){const d=document.createElement('div');d.textContent=m;log.prepend(d)}
-function renderStaged(){stagedEl.textContent=staged.length?('staged: '+staged.map(f=>f.name+' ('+(f.size/1024).toFixed(1)+'KB)').join(', ')):''}
-// Load peers into datalist
-fetch('/v1/peers').then(r=>r.json()).then(d=>{
-  document.getElementById('peerlist').innerHTML=d.peers.filter(p=>p.online).map(p=>'<option value="'+p.hostName+'">'+p.ip+'</option>').join('');
-  if(d.peers.length&&d.peers[0].online)document.getElementById('peerIn').value=d.peers.find(p=>p.online).hostName;
+function renderStaged(){
+  if(!staged.length){stagedEl.textContent='';return}
+  const files=staged.filter(f=>f.size>0||!f.name.endsWith('/'));
+  const dirs=staged.filter(f=>f.size===0&&f.name.endsWith('/'));
+  let msg='staged: '+staged.length+' item(s)';
+  if(dirs.length)msg+=' ('+dirs.length+' director'+(dirs.length>1?'ies':'y')+' skipped — browsers can\'t read folder contents)';
+  stagedEl.textContent=msg;
+}
+// Load peers into datalist + check deskdrop health
+fetch('/v1/peers').then(r=>r.json()).then(async d=>{
+  const online=d.peers.filter(p=>p.online);
+  document.getElementById('peerlist').innerHTML=online.map(p=>'<option value="'+p.hostName+'">'+p.ip+'</option>').join('');
+  if(online.length)document.getElementById('peerIn').value=online[0].hostName;
+  // Check deskdrop health on each online peer
+  for(const p of online){
+    try{
+      const h=await fetch('http://'+p.ip+':47819/v1/health',{signal:AbortSignal.timeout(3000)});
+      if(h.ok){add('✓ '+p.hostName+' deskdrop is running')}
+      else{add('⚠ '+p.hostName+' deskdrop not responding (is deskdrop serve running?)')}
+    }catch(e){add('⚠ '+p.hostName+' deskdrop unreachable — start it with deskdrop serve')}
+  }
 }).catch(()=>{});
 zone.addEventListener('dragover',e=>{e.preventDefault();zone.classList.add('over')});
 zone.addEventListener('dragleave',()=>zone.classList.remove('over'));
-zone.addEventListener('drop',e=>{e.preventDefault();zone.classList.remove('over');const files=[...e.dataTransfer.files];staged=staged.concat(files);renderStaged();add('staged '+files.length+' file(s)')});
+zone.addEventListener('drop',e=>{
+  e.preventDefault();zone.classList.remove('over');
+  const items=[...e.dataTransfer.items];
+  const files=[];
+  const dirs=[];
+  for(const item of items){
+    if(item.kind==='file'){
+      const f=item.getAsFile();
+      if(f){
+        // Detect directories: webkitRelativePath is set for folder drops,
+        // or the entry is a directory (size 0 and name has trailing / or is a known dir pattern)
+        if(item.webkitGetAsEntry&&item.webkitGetAsEntry().isDirectory){
+          dirs.push(f.name);
+        }else{
+          files.push(f);
+        }
+      }
+    }
+  }
+  // Also check dataTransfer.files for any that snuck through
+  for(const f of e.dataTransfer.files){
+    if(!files.includes(f)&&!dirs.includes(f.name))files.push(f);
+  }
+  if(dirs.length)add('⚠ skipped '+dirs.length+' folder(s): '+dirs.slice(0,5).join(', ')+(dirs.length>5?'…':''));
+  if(files.length){staged=staged.concat(files);renderStaged();add('staged '+files.length+' file(s)')}
+  if(!files.length&&!dirs.length)add('nothing dropped');
+});
 async function sendAll(){
   const peer=document.getElementById('peerIn').value.trim();
   if(!peer){add('set a peer first');return}
-  if(!staged.length){add('nothing staged');return}
-  for(const f of staged){
+  const sendable=staged.filter(f=>f.size>0);
+  if(!sendable.length){add('no files to send (all were folders or empty)');return}
+  if(sendable.length>20)add('⚠ sending '+sendable.length+' files — this may take a while');
+  for(const f of sendable){
     add('sending '+f.name+' ('+(f.size/1024).toFixed(1)+'KB) to '+peer+'…');
     try{
       const buf=await f.arrayBuffer();
